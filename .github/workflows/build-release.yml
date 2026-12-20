@@ -1,0 +1,62 @@
+name: Build desktop packages
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        required: true
+        default: v0.2.0-alpha
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install build dependencies
+        run: python -m pip install pyinstaller pyautogui Pillow requests
+      - name: Build Windows executable
+        if: runner.os == 'Windows'
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name ScreenAssistantPlus assistant_plus.py
+      - name: Build macOS application
+        if: runner.os == 'macOS'
+        run: python -m PyInstaller --noconfirm --clean --onedir --windowed --name ScreenAssistantPlus assistant_plus.py
+      - name: Build Linux executable
+        if: runner.os == 'Linux'
+        run: python -m PyInstaller --noconfirm --clean --onefile --name ScreenAssistantPlus assistant_plus.py
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Copy-Item dist/ScreenAssistantPlus.exe ScreenAssistantPlus-Windows.exe
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        run: hdiutil create -volname ScreenAssistantPlus -srcfolder dist/ScreenAssistantPlus.app -ov -format UDZO ScreenAssistantPlus-macOS.dmg
+      - name: Package Linux
+        if: runner.os == 'Linux'
+        run: tar -czf ScreenAssistantPlus-Linux.tar.gz -C dist ScreenAssistantPlus
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ runner.os }}
+          path: ScreenAssistantPlus-*
+          if-no-files-found: error
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          merge-multiple: true
+      - name: Attach packages to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: gh release upload "$RELEASE_TAG" ScreenAssistantPlus-* --clobber
